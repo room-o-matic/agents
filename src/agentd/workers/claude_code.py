@@ -57,6 +57,9 @@ def tool_policy(profile: dict, extra_allowed: list[str] | None = None) -> list[s
     - Write tools only when the workspace is mounted read_write.
     - Web tools only when `network` is true.
     - `claude_tools` / `claude_permission_mode` in the profile override the derived values.
+    - `claude_allowed` narrows what may run without changing which tools exist: with
+      `shell: true`, `claude_allowed: [Read, "Bash(uv run atlas route:*)"]` gives a shell that
+      runs that one command and nothing else. Without it every tool in the list is allowed.
     """
     writable = profile.get("workspace_mount") == "read_write"
     shell = profile.get("shell") is True
@@ -70,7 +73,7 @@ def tool_policy(profile: dict, extra_allowed: list[str] | None = None) -> list[s
     tools = profile.get("claude_tools") or tools
 
     mode = profile.get("claude_permission_mode") or ("acceptEdits" if writable else "dontAsk")
-    allowed = [*tools, *(extra_allowed or [])]
+    allowed = [*(profile.get("claude_allowed") or tools), *(extra_allowed or [])]
     flags = ["--tools", *tools, "--allowedTools", *allowed, "--permission-mode", mode]
     if not shell:
         flags.append("--restricted")

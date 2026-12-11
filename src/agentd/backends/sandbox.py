@@ -20,6 +20,7 @@ per-destination egress rules. Docker/cgroup backends can add those later.
 """
 
 import asyncio
+import os
 import shutil
 import sys
 from dataclasses import dataclass
@@ -41,12 +42,34 @@ class LaunchSpec:
     network: bool = True
 
 
+def interpreter_paths(exe: Path) -> set[Path]:
+    """The directories an interpreter path needs in order to resolve inside the sandbox.
+
+    A venv's `bin/python` is a symlink, and its target may sit under a directory that is
+    itself a symlink: uv links a venv to `cpython-3.12-linux-x86_64-gnu/bin/python3.12`,
+    where that directory points at the real `cpython-3.12.x-...` install. Binding only the
+    real install leaves the link's own path missing, and the worker fails to start with
+    "No such file or directory". So every hop of the chain gets its install root bound at
+    the path the link names (bwrap follows the source, and creates the destination as
+    written).
+    """
+    paths = {exe.parent, exe.resolve().parent.parent}
+    hop = exe
+    for _ in range(16):  # a loop of links must not hang the launch
+        if not hop.is_symlink():
+            break
+        target = Path(os.readlink(hop))
+        hop = target if target.is_absolute() else hop.parent / target
+        root = Path(os.path.normpath(hop)).parent.parent
+        if len(root.parts) > 2:  # never "/" or a top-level directory: that would expose the host
+            paths.add(root)
+    return paths
+
+
 def runtime_paths() -> list[Path]:
     """What a worker launched with this interpreter needs to read."""
     paths = {Path(sys.prefix), Path(sys.base_prefix), Path(agentd.__file__).resolve().parent.parent}
-    exe = Path(sys.executable)
-    paths.add(exe.parent)
-    paths.add(exe.resolve().parent.parent)
+    paths |= interpreter_paths(Path(sys.executable))
     return sorted(paths)
 
 

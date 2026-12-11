@@ -59,6 +59,24 @@ def test_profile_overrides():
     assert flags_after(flags, "--permission-mode") == ["plan"]
 
 
+def test_claude_allowed_narrows_the_shell_without_removing_it():
+    profile = {
+        "shell": True,
+        "claude_tools": ["Read", "Bash"],
+        "claude_allowed": ["Read", "Bash(uv run atlas route:*)"],
+    }
+    flags = tool_policy(profile, ["mcp__rooms__rooms_read"])
+    assert flags_after(flags, "--tools") == ["Read", "Bash"]
+    assert flags_after(flags, "--allowedTools") == [
+        "Read",
+        "Bash(uv run atlas route:*)",
+        "mcp__rooms__rooms_read",
+    ]
+    assert flags_after(flags, "--permission-mode") == ["dontAsk"] and "--restricted" not in flags
+    # Without the key, every tool in the list is allowed, as before.
+    assert flags_after(tool_policy({"claude_tools": ["Read"]}), "--allowedTools") == ["Read"]
+
+
 def test_build_command_budget_and_artifacts_dir():
     args = parse_args(["--claude", "my claude", "--model", "sonnet", "--max-budget-usd", "5"])
     profile = {"workspace_mount": "read_write", "max_budget_usd": 2}

@@ -6,12 +6,14 @@ import os
 import socket
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import events, spawn, wait_event, wait_status
+from helpers import events, spawn, wait_event, wait_status, why
 
 from agentd.app import create_app
+from agentd.backends.sandbox import interpreter_paths
 from agentd.config import CallerPolicy, Profile
 
 TRUSTED_ALL = CallerPolicy(trust="trusted", profiles=["*"], worker_types=["*"], max_sessions=10)
@@ -145,6 +147,29 @@ def listener():
     srv.close()
 
 
+def test_sandbox_binds_every_hop_of_the_interpreter_link(tmp_path):
+    # uv's layout: venv/bin/python -> <minor-version link>/bin/python3.12, and that directory
+    # is a link to the real install. The link's own path must exist in the sandbox too.
+    real = tmp_path / "uv" / "cpython-3.12.9-linux"
+    (real / "bin").mkdir(parents=True)
+    (real / "bin" / "python3.12").write_text("")
+    minor = tmp_path / "uv" / "cpython-3.12-linux"
+    minor.symlink_to(real)
+    venv = tmp_path / "proj" / ".venv" / "bin"
+    venv.mkdir(parents=True)
+    (venv / "python").symlink_to(minor / "bin" / "python3.12")
+    paths = interpreter_paths(venv / "python")
+    assert {venv, real, minor} <= paths
+
+    # A relative link is followed from where it sits.
+    (venv / "python3").symlink_to("python")
+    assert minor in interpreter_paths(venv / "python3")
+
+    # A link into a top-level directory never adds "/": that would show the worker the host.
+    (venv / "sys").symlink_to("/bin/sh")
+    assert Path("/") not in interpreter_paths(venv / "sys")
+
+
 @needs_bwrap
 def test_sandbox_contains_a_hostile_worker(settings, lobby, tmp_path, workspace_root, listener):
     secret = tmp_path / "host-secret.txt"
@@ -167,7 +192,7 @@ def test_sandbox_contains_a_hostile_worker(settings, lobby, tmp_path, workspace_
             workspace={"path": str(workspace_root / "repo")},
         ).json()["session_id"]
         s = wait_status(c, sid, h, timeout=20)
-        assert s["status"] == "completed", s
+        assert s["status"] == "completed", why(c, sid, h)
         report = next(e for e in events(c, sid, h) if "probe" in e)["probe"]
         assert report["read_outside"] == "FileNotFoundError"  # host files aren't there
         assert report["connect_host"] != "ok"  # no network namespace interfaces
@@ -189,7 +214,7 @@ def test_sandbox_runs_normal_work_for_untrusted_callers(settings, lobby):
         h = lobby.headers("mallory")
         sid = spawn(c, h, "say hello").json()["session_id"]
         s = wait_status(c, sid, h, timeout=20)
-        assert (s["status"], s["summary"]) == ("completed", "did: say hello")
+        assert (s["status"], s["summary"]) == ("completed", "did: say hello"), why(c, sid, h)
         assert (settings.sessions_dir / sid / "artifacts" / "notes.md").exists()
 
 

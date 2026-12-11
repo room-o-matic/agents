@@ -1,3 +1,4 @@
+import json
 import time
 
 from agentd.app import TERMINAL_STATUSES
@@ -16,6 +17,13 @@ def wait_status(client, sid, headers, statuses=TERMINAL_STATUSES, timeout=10) ->
             return s
         time.sleep(0.05)
     raise AssertionError(f"session {sid} still {s['status']} after {timeout}s")
+
+
+def why(client, sid, headers) -> str:
+    """A session and everything it logged, as text for an assertion message: pytest shortens a
+    dict, and a sandbox that fails to start says why only on the worker's stderr."""
+    s = client.get(f"/v1/sessions/{sid}", headers=headers).json()
+    return json.dumps({"session": s, "events": events(client, sid, headers)}, indent=1)
 
 
 def events(client, sid, headers, after_id=0) -> list[dict]:
