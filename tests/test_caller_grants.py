@@ -9,7 +9,7 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import events, spawn, wait_event, wait_status
+from helpers import events, spawn, wait_event, wait_status, why
 
 from agentd.app import create_app
 from agentd.config import CallerPolicy, Profile
@@ -167,7 +167,7 @@ def test_sandbox_contains_a_hostile_worker(settings, lobby, tmp_path, workspace_
             workspace={"path": str(workspace_root / "repo")},
         ).json()["session_id"]
         s = wait_status(c, sid, h, timeout=20)
-        assert s["status"] == "completed", s
+        assert s["status"] == "completed", why(c, sid, h)
         report = next(e for e in events(c, sid, h) if "probe" in e)["probe"]
         assert report["read_outside"] == "FileNotFoundError"  # host files aren't there
         assert report["connect_host"] != "ok"  # no network namespace interfaces
@@ -189,7 +189,7 @@ def test_sandbox_runs_normal_work_for_untrusted_callers(settings, lobby):
         h = lobby.headers("mallory")
         sid = spawn(c, h, "say hello").json()["session_id"]
         s = wait_status(c, sid, h, timeout=20)
-        assert (s["status"], s["summary"]) == ("completed", "did: say hello")
+        assert (s["status"], s["summary"]) == ("completed", "did: say hello"), why(c, sid, h)
         assert (settings.sessions_dir / sid / "artifacts" / "notes.md").exists()
 
 
